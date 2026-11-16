@@ -14,3 +14,4 @@ Choose one of the following challenges:
 6. **Stablecoins — compare USDC, USDT and DAI transaction sizes and volumes** → [View Challenge 6](https://xomarpvt.github.io/data-challenge/06-stablecoins/main.html)
 7. **How has life expectancy changed over time for each continent?** → [View Challenge 7](https://xomarpvt.github.io/data-challenge/07-lifeexp/main.html)
 8. **The qualities of diamonds** → [View Challenge 8](https://xomarpvt.github.io/data-challenge/08-diamonds/main.html)
+9. **Global warming through data** → [View Challenge 9](https://xomarpvt.github.io/data-challenge/09-globewarm/main.html)

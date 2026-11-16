@@ -1,0 +1,282 @@
+---
+title: "ADS - Data Challenge 9: Global warming through data"
+# subtitle: "Subtitle"
+author: "Omar Paviotti"
+date: "2026-11-16"
+output:
+  prettydoc::html_pretty:
+    theme: tactile
+    highlight: github
+    css: styles.css
+---
+
+<!-- Header -->
+<img src="https://staging.svgrepo.com/show/432982/assignment.svg" width="30" alt="Assignment logo">
+[Assignment](<https://users.dimi.uniud.it/~massimo.franceschet/ns/plugandplay/challenges/climate/nasa/nasa.html>)
+
+<img src="https://www.r-project.org/logo/Rlogo.svg" width="30" alt="R logo">
+[Markdown](<https://github.com/xomarpvt/data-challenge/blob/main/09-globewarm/main.Rmd>)
+
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+    echo = TRUE,
+    error = FALSE,
+    warning = FALSE
+)
+
+library(tidyverse)
+library(DT)
+```
+
+## Introduction
+
+The goal of this data challenge is to create a piece of data art based on the NASA [GISTEMP dataset](<https://data.giss.nasa.gov/gistemp/data_v4.html>).
+
+The dataset is the NASA GISS Surface Temperature Analysis (GISTEMP v4), in which anomalies are the differences, in degrees Celsius, between an observed temperature and the corresponding average temperature over the reference period 1951–1980. Data are available for each month of the year, from January to December, along with additional seasonal and annual summaries.
+
+## Data Import & Tidy
+
+The data import and tidying follow the procedure detailed in https://users.dimi.uniud.it/~massimo.franceschet/ns/plugandplay/challenges/climate/nasa/nasa.html
+
+First, we import the dataset directly from NASA and save a local copy.
+
+```{r}
+dir.create("data", showWarnings = FALSE)
+
+if (!file.exists("data/globewarm.csv")) {
+    temp_raw <- read_csv(
+        "https://data.giss.nasa.gov/gistemp/tabledata_v4/GLB.Ts+dSST.csv",
+        skip = 1,
+        na = c("***", "****"),
+        show_col_types = FALSE
+    )
+    write_csv(temp_raw, "data/globewarm.csv")
+}
+
+temp_raw <- read_csv(
+    "data/globewarm.csv",
+    show_col_types = FALSE
+)
+```
+
+Here is a glimpse of the raw temperature data.
+
+```{r, echo=FALSE}
+glimpse(temp_raw)
+```
+
+We then convert it into a tidy data frame with one observation per row and separate variables for year, month and anomaly value. We also add a date built from the year and the month.
+
+```{r}
+temp <- temp_raw |>
+    select(Year, Jan:Dec) |>
+    pivot_longer(
+        cols = Jan:Dec,
+        names_to = "month",
+        values_to = "anomaly"
+    ) |>
+    mutate(
+        date = as.Date(
+            paste(Year, match(month, month.abb), "01", sep = "-"),
+            format = "%Y-%m-%d"
+        ),
+        month = factor(month, levels = month.abb)
+    ) |>
+    drop_na(anomaly)
+```
+
+Here is the tidied data.
+
+```{r echo=FALSE}
+datatable(
+    temp,
+    rownames = FALSE,
+    filter="top",
+    options = list(
+        pageLength = 10,
+        scrollX = TRUE,
+        order = list(list(0, "desc"))
+        )
+    )
+```
+
+## Artwork
+
+The goal now is to create a creative piece of data art from the NASA GISTEMP dataset.
+
+To do so, we followed this workflow:
+
+1. **Idea and concept development:** defining the core idea behind the visualization through human intelligence and creativity.
+2. **Initial prompt formulation:** translating the dataset and the idea into a detailed prompt describing the desired graphical representation.
+3. **AI-assisted generation:** using AI to produce an initial version of the visualization.
+4. **Validation:** reviewing the generated graphic, checking the code, and gathering feedback.
+5. **Iterative refinement:** making small, targeted improvements with the help of AI until reaching the final version.
+6. **Final version and alternatives:** producing the final artwork and an alternative version.
+
+### Idea
+
+Today, the term [*climate crisis*](https://en.wikipedia.org/wiki/Climate_crisis) is widely used to describe global warming, climate change, and their consequences, emphasizing the urgency of addressing these environmental challenges.
+
+This sense of **urgency** is also reflected in the following statement by António Guterres, United Nations Secretary-General:
+
+> "The world’s running out of time to limit global temperature rise to below two degrees Celsius, a matter of life or death for climate vulnerable countries on the front line of the crisis."
+
+*Source: [United Nations, July 2021](https://news.un.org/en/story/2021/07/1095532).*
+
+Starting from this idea, we wanted to incorporate the concept of **time** into the visualization. The goal was to create a representation that could communicate not only the evolution of global temperatures, but also the feeling that time is running out.
+
+To explore possible graphical representations, we looked at the collection of visualizations available in the [R Graph Gallery](https://r-graph-gallery.com/all-graphs.html). Among the different options, we identified one particular chart that could be adapted to our concept and the available dataset: the [circular barplot](https://r-graph-gallery.com/295-basic-circular-barplot.html).
+
+<!--
+<img src="https://r-graph-gallery.com/295-basic-circular-barplot_files/figure-html/thecode-1.png" width="100%"
+-->
+
+<figure>
+    <img src="https://r-graph-gallery.com/297-circular-barplot-with-groups_files/figure-html/thecode4-1.png"
+    width="50%" style="display: block; margin: auto;" alt="Circular barplot example">
+    <figcaption style="text-align: center;">
+        Figure: Example of a circular barplot.
+    </figcaption>
+</figure>
+
+The basic idea is to represent time as a clock, using a circular barplot in which each bar represents the temperature anomaly for a single year. The bars follow a clockwise chronological order. Given the nature of the data, we expected the concept of *time running out* to emerge naturally from the visualization, supported by a few additional design choices.
+
+### Initial Prompt
+
+Based on the concept described above, we formulated an initial prompt aimed at generating a first visualization. This first version would allow us to assess whether the chosen graphical direction was worth pursuing and refining.
+
+The prompt was detailed and covered several aspects:
+
+- **Dataset description:** we described the dataset, specifying the names and types of its columns:
+  - `Year` (`dbl`)
+  - `month` (`fctr`)
+  - `anomaly` (`dbl`)
+  - `date` (`date`) <br>
+  We also provided a few sample rows to give the model a concrete understanding of the data structure.
+- **Reference visualization:** we included an example of the type of chart we wanted to use as a starting point, namely the [circular barplot](https://r-graph-gallery.com/299-circular-stacked-barplot.html).
+- **Variable mapping:** each bar represents one year, with its length proportional to the corresponding temperature anomaly. Negative anomalies extend towards the inside of the circle, while positive anomalies extend outwards. We also specified a cold-to-hot color palette to visually distinguish lower and higher temperature anomalies, together with a small label for each bar.
+- **Additional visual element:** we suggested adding a circular arrow whose color follows the interpolated temperature trend. The purpose of this element is to provide a smoother representation of the overall evolution, complementing the individual bars, which may be subject to year-to-year fluctuations.
+- **Layout and composition:** this was arguably the most important aspect for effectively communicating the intended message.
+  - We decided not to use a complete circle, as in the reference visualization. In our opinion, a closed circular layout would not convey the idea of time running out effectively, since it visually connects the first and last observations. Such a representation could be useful for a different message, but it would not emphasize the passage of time towards an unknown future.
+  - Instead, we requested an incomplete circular barplot following a specific angular arrangement: starting at $90^\circ$, proceeding clockwise through $0^\circ$ and $-90^\circ$, and ending at $-180^\circ$ (equivalent to $180^\circ$).
+  - This means that the bars occupy three quadrants of the Cartesian plane: the first, fourth, and third, leaving the second quadrant empty. The resulting gap is intentional: it represents the missing future observations and invites the viewer to reflect on the time we have left.
+  - This empty space is also intended to host the textual elements of the artwork, such as the title and subtitle. At this initial stage, these elements were only placeholders, to be refined in subsequent iterations.
+
+### First Version
+
+We can now examine the first version generated from our initial prompt.
+
+```{r, echo=FALSE, include=FALSE}
+source("base_artwork.R")
+base_artwork(temp)
+```
+
+```{r echo=FALSE, out.width="100%"}
+knitr::include_graphics("base_artwork.svg")
+```
+
+```{r, echo=FALSE, results='asis'}
+code <- paste(readLines("base_artwork.R"), collapse = "\n")
+
+cat(
+'<details class="r-code-card">
+    <summary>
+        <span class="card-info">
+            <span class="card-title">Base Artwork Code</span>
+            <span class="card-subtitle">R source code - base_artwork.R</span>
+        </span>
+        <span class="card-action">
+            Click to inspect
+            <span class="card-chevron"></span>
+        </span>
+    </summary>
+  <div class="card-body">
+````r\n', code, '\n````
+</details>\n',
+  sep = ""
+)
+```
+
+The result provides a solid starting point: it represents a first version that can be further refined and expanded. Almost all the initial requirements have been correctly implemented. The only noticeable issue concerns the color of the central arrow, which reflects to the colors of the bars. This can be easily addressed by clarifying the desired color requirements in the next prompt.
+
+Overall, the visualization captures the original concept and provides a promising direction. We can therefore consider this first version successful and move on to the refinement stage.
+
+### Iterative Refinements
+
+After examining the generated visualization, and keeping the original concept in mind, we identified several opportunities for improvement.
+
+This stage was primarily guided by human judgment and artistic sensibility, while also benefiting from suggestions gathered through subsequent interactions with the LLM. Since the refinement process was iterative, some changes initially improved the result while others temporarily made it worse. Rather than documenting every intermediate version, we report below the main corrections and additions that were retained in the final artwork, excluding minor stylistic adjustments.
+
+The main refinements were:
+
+- **Correction of the interpolated curve:** adjusting the arrow color to better reflect the interpolation rather than the original data represented by the bars.
+- **Adjustment of the circular radius:** the initial radius was too large, leaving too much unused empty space. Reducing it allowed for a more balanced composition.
+- **Addition of reference circles:** introducing very subtle concentric reference lines at intervals of $0.5^\circ\text{C}$, making temperature differences easier to interpret without distracting from the main visualization.
+- **Text repositioning:** moving the textual elements further into the empty quadrant, taking advantage of the fact that the bars in the lower quadrant are particularly long. This allowed us to use the available space more efficiently.
+- **Title:** introducing the title *"Are We Out of Time?"*, reinforcing the emotional dimension of the artwork.
+- **Descriptive subtitles:** adding information about the period covered, the reference years used to calculate the anomalies, and the dataset source.
+- **Aspect ratio and margins:** adapting the overall layout to a rectangular format that better accommodates the circular barplot, while reducing unnecessary margins.
+
+However, two additional modifications stand out as particularly effective. Both strengthen the **clock metaphor** and help communicate the original concept more clearly.
+
+**1. Highlighting the decade markers**
+
+We emphasized the labels corresponding to years ending in zero. This creates an effect similar to the larger hour markers on a clock, while the remaining yearly labels resemble the smaller minute markers.
+
+**2. A digital clock display at the center**
+
+The central empty area offered an opportunity to include a concise and meaningful summary statistic. Since the artwork is built around the concept of time, we decided to draw inspiration from the seven-segment displays traditionally used in digital clocks. At the center of the visualization, we placed the average temperature anomaly over the most recent ten-year period, calculated relative to the selected reference period. A small explanatory label accompanies the value, providing the necessary context for interpreting the comparison.
+
+### Final Artwork
+
+The following is the final version of the artwork, incorporating the refinements and additions described above.
+
+```{r, echo=FALSE, include=FALSE}
+source("artwork.R")
+artwork(temp)
+```
+
+```{r echo=FALSE, out.width="100%"}
+knitr::include_graphics("artwork.svg")
+```
+
+```{r, echo=FALSE, results='asis'}
+code <- paste(readLines("artwork.R"), collapse = "\n")
+
+cat(
+'<details class="r-code-card">
+    <summary>
+        <span class="card-info">
+            <span class="card-title">Artwork Code</span>
+            <span class="card-subtitle">R source code - artwork.R</span>
+        </span>
+        <span class="card-action">
+            Click to inspect
+            <span class="card-chevron"></span>
+        </span>
+    </summary>
+  <div class="card-body">
+````r\n', code, '\n````
+</details>\n',
+  sep = ""
+)
+```
+
+### Alternative Version
+
+Although the black background produced a more visually striking result and the overall dimensions were optimized for the composition, we also considered it useful to provide an alternative version with a light theme. This version offers a more neutral appearance while preserving the original visual identity. The main change is the inversion of the black, white, and grey elements, while the colors of the temperature palette remain unchanged. We also used a square $1:1$ aspect ratio, providing an alternative format that may be more suitable for different contexts and display purposes.
+
+```{r, echo=FALSE, include=FALSE}
+source("square_artwork.R")
+square_artwork(temp)
+```
+
+```{r echo=FALSE, out.width="100%"}
+knitr::include_graphics("square_artwork.svg")
+```
+
+<!-- Footer -->
+<hr/>
+<p style="text-align: center;">Created by <a href="https://github.com/xomarpvt/">Omar Paviotti</a></p>
+<p style="text-align: center;"><span style="color: #808080;"><em>omar.paviotti@spes.uniud.it</em></span></p>
