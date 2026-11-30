@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Presentation</title>
+<style>
+  :root {
+    --bg: #0e0e10;
+    --fg: #f2f2f2;
+    --muted: #9a9aa2;
+    --btn: rgba(255, 255, 255, .10);
+    --btn-hover: rgba(255, 255, 255, .22);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+
+  #stage { position: fixed; inset: 0 0 56px 0; display: flex; align-items: center; justify-content: center; }
+  #stage img, #stage video { max-width: 100%; max-height: 100%; width: auto; height: auto; display: block; object-fit: contain; }
+  #stage video { width: 100%; height: 100%; background: #000; }
+  .missing { color: var(--muted); text-align: center; padding: 2rem; line-height: 1.5; }
+  .missing code { color: var(--fg); }
+
+  /* clickable areas on the sides */
+  .zone { position: fixed; top: 0; bottom: 56px; width: 14%; z-index: 2; background: none; border: 0; cursor: pointer; }
+  .zone.prev { left: 0; } .zone.next { right: 0; }
+  .zone:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
+  body.is-video .zone { width: 8%; bottom: 120px; } /* do not cover the video controls */
+
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; height: 56px; padding-bottom: env(safe-area-inset-bottom, 0px);
+    display: flex; align-items: center; justify-content: center; gap: 16px; z-index: 3; }
+  #bar button { width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--btn); color: var(--fg);
+    font-size: 18px; cursor: pointer; display: grid; place-items: center; }
+  #bar button:hover { background: var(--btn-hover); }
+  #bar button:disabled { opacity: .3; cursor: default; }
+  #bar button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  #count { min-width: 5.5em; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #fs { position: absolute; right: 12px; }
+
+  /* fullscreen mode: bar hidden, shown only on mouse hover */
+  body.fs #stage { bottom: 0; }
+  body.fs .zone { bottom: 0; }
+  body.fs.is-video .zone { bottom: 120px; }
+  body.fs #bar { opacity: 0; transition: opacity .2s; background: linear-gradient(to top, rgba(0,0,0,.65), transparent); }
+  body.fs #bar:hover, body.fs #bar:focus-within { opacity: 1; }
+  body.fs #progress { display: none; }
+  /* on the video slide the native controls sit at the bottom: the bar moves to the top */
+  body.fs.is-video #bar { bottom: auto; top: 0; padding-top: env(safe-area-inset-top, 0px);
+    background: linear-gradient(to bottom, rgba(0,0,0,.65), transparent); }
+
+  #progress { position: fixed; left: 0; bottom: 0; height: 3px; background: var(--fg); opacity: .5; z-index: 4; transition: width .2s; }
+
+  @media (prefers-reduced-motion: reduce) { #progress, body.fs #bar { transition: none; } }
+</style>
+</head>
+<body>
+
+<div id="stage" aria-live="polite"></div>
+
+<button class="zone prev" id="zprev" aria-label="Previous slide"></button>
+<button class="zone next" id="znext" aria-label="Next slide"></button>
+
+<div id="bar">
+  <button id="prev" aria-label="Previous slide">&#8592;</button>
+  <span id="count">1 / 1</span>
+  <button id="next" aria-label="Next slide">&#8594;</button>
+  <button id="fs" aria-label="Fullscreen" title="Fullscreen (F)">&#9974;</button>
+</div>
+<div id="progress"></div>
+
+<script>
+/* ============================================================
+   CONFIGURATION — edit only this part
+   ============================================================ */
+const CONFIG = {
+  // number of image slides
+  total: 13,
+
+  // file name of each slide (n starts at 1). Folder: slides/
+  // Example: slides/slide-01.png ... slides/slide-13.png
+  imagePath: n => `slides/slide-${String(n).padStart(2, "0")}.png`,
+
+  // videos to insert: "after" = after which image slide it appears.
+  // after: 9  -> the video appears between slide 6 and 7.
+  videos: [
+    { after: 9, src: "output/artwork.mp4", poster: "" }
+  ]
+};
+
+/* ============================================================
+   Code — no need to touch it
+   ============================================================ */
+const items = [];
+for (let n = 1; n <= CONFIG.total; n++) {
+  items.push({ type: "image", src: CONFIG.imagePath(n), n });
+  CONFIG.videos.filter(v => v.after === n).forEach(v => items.push({ type: "video", ...v }));
+}
+
+const stage = document.getElementById("stage");
+const count = document.getElementById("count");
+const prevBtn = document.getElementById("prev");
+const nextBtn = document.getElementById("next");
+const progress = document.getElementById("progress");
+let index = 0;
+
+function render() {
+  const item = items[index];
+  stage.replaceChildren();               // removes the old element (also stops a playing video)
+  document.body.classList.toggle("is-video", item.type === "video");
+
+  let el;
+  if (item.type === "video") {
+    el = document.createElement("video");
+    el.controls = true;
+    el.playsInline = true;
+    el.preload = "metadata";
+    if (item.poster) el.poster = item.poster;
+    el.src = item.src;
+    el.addEventListener("error", () => showMissing(item.src));
+  } else {
+    el = document.createElement("img");
+    el.alt = `Slide ${item.n}`;
+    el.src = item.src;
+    el.addEventListener("error", () => showMissing(item.src));
+  }
+  stage.appendChild(el);
+
+  count.textContent = `${index + 1} / ${items.length}`;
+  prevBtn.disabled = index === 0;
+  nextBtn.disabled = index === items.length - 1;
+  progress.style.width = ((index + 1) / items.length * 100) + "%";
+  history.replaceState(null, "", "#" + (index + 1));
+
+  // preload the next slide
+  const nx = items[index + 1];
+  if (nx && nx.type === "image") new Image().src = nx.src;
+}
+
+function showMissing(src) {
+  stage.replaceChildren();
+  const d = document.createElement("div");
+  d.className = "missing";
+  d.innerHTML = `File not found:<br><code></code>`;
+  d.querySelector("code").textContent = src;
+  stage.appendChild(d);
+}
+
+function go(i) {
+  const clamped = Math.max(0, Math.min(items.length - 1, i));
+  if (clamped === index) return;
+  index = clamped;
+  render();
+}
+
+prevBtn.onclick = document.getElementById("zprev").onclick = () => go(index - 1);
+nextBtn.onclick = document.getElementById("znext").onclick = () => go(index + 1);
+
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen?.();
+}
+document.getElementById("fs").onclick = toggleFullscreen;
+
+// detect fullscreen (Fullscreen API or browser F11)
+function updateFs() {
+  const isFs = !!document.fullscreenElement ||
+    (window.innerWidth >= screen.width - 1 && window.innerHeight >= screen.height - 1);
+  document.body.classList.toggle("fs", isFs);
+}
+document.addEventListener("fullscreenchange", updateFs);
+window.addEventListener("resize", updateFs);
+updateFs();
+
+document.addEventListener("keydown", e => {
+  const onVideo = items[index].type === "video";
+  switch (e.key) {
+    case "ArrowRight": case "PageDown": go(index + 1); break;
+    case "ArrowLeft": case "PageUp": go(index - 1); break;
+    case " ":
+      if (onVideo) { const v = stage.querySelector("video"); v.paused ? v.play() : v.pause(); }
+      else go(index + 1);
+      e.preventDefault();
+      break;
+    case "Home": go(0); break;
+    case "End": go(items.length - 1); break;
+    case "f": case "F": toggleFullscreen(); break;
+  }
+});
+
+// touch swipe
+let sx = null;
+document.addEventListener("touchstart", e => { sx = e.touches[0].clientX; }, { passive: true });
+document.addEventListener("touchend", e => {
+  if (sx === null) return;
+  const dx = e.changedTouches[0].clientX - sx;
+  if (Math.abs(dx) > 50) go(index + (dx < 0 ? 1 : -1));
+  sx = null;
+});
+
+// open a slide directly with index.html#5
+const start = parseInt(location.hash.slice(1), 10);
+if (start >= 1 && start <= items.length) index = start - 1;
+render();
+</script>
+</body>
+</html>

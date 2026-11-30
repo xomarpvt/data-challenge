@@ -2,6 +2,10 @@
 
 **Course syllabus and assignments:** [Dear Data — Syllabus](<https://cubiclearn.gitbook.io/dae/dae/teaching/dear-data/syllabus>)
 
+## Data Artwork
+
+**CO₂: An Invisible Threat.** → [Presentation](https://xomarpvt.github.io/data-challenge/10-footprint/presentation.html) — [Artwork](https://xomarpvt.github.io/data-challenge/10-footprint/output/artwork.mp4)
+
 ## Data Challenge
 
 Choose one of the following challenges:
@@ -15,3 +19,4 @@ Choose one of the following challenges:
 7. **How has life expectancy changed over time for each continent?** → [View Challenge 7](https://xomarpvt.github.io/data-challenge/07-lifeexp/main.html)
 8. **The qualities of diamonds** → [View Challenge 8](https://xomarpvt.github.io/data-challenge/08-diamonds/main.html)
 9. **Global warming through data** → [View Challenge 9](https://xomarpvt.github.io/data-challenge/09-globewarm/main.html)
+10. **The carbon footprint of nations** → [View Challenge 10](https://xomarpvt.github.io/data-challenge/10-footprint/main.html)

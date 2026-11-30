@@ -1,0 +1,295 @@
+---
+title: "ADS - Data Challenge 10: The carbon footprint of nations"
+# subtitle: "Subtitle"
+author: "Omar Paviotti"
+date: "2026-11-30"
+output:
+  prettydoc::html_pretty:
+    theme: tactile
+    highlight: github
+    css: styles.css
+---
+
+<!-- Header -->
+<img src="https://staging.svgrepo.com/show/432982/assignment.svg" width="30" alt="Assignment logo">
+[Assignment](<https://users.dimi.uniud.it/~massimo.franceschet/ns/plugandplay/challenges/climate/owid/owid.html>)
+
+<img src="https://www.r-project.org/logo/Rlogo.svg" width="30" alt="R logo">
+[Markdown](<https://github.com/xomarpvt/data-challenge/blob/main/10-footprint/main.Rmd>)
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+    echo = TRUE,
+    error = FALSE,
+    warning = FALSE
+)
+
+library(tidyverse)
+library(DT)
+library(scales)
+library(countrycode)
+library(igraph)
+library(tidygraph)
+library(ggraph)
+library(ineq)
+```
+
+## Introduction & Dataset
+
+The Our World in Data (OWID) *CO₂ and Greenhouse Gas Emissions* dataset collects historical emissions data for countries and regions worldwide, going back more than two centuries for some of them. It is publicly available as a CSV file in the [OWID repository](https://github.com/owid/co2-data) and can be imported in the usual way.
+
+```{r}
+co2 <- read_csv("data/owid-co2-data.csv", show_col_types = FALSE)
+```
+
+```{r, include=FALSE, echo=FALSE}
+# Summary statistics used inline in the text below
+n_rows      <- nrow(co2)
+n_cols      <- ncol(co2)
+year_min    <- min(co2$year)
+year_max    <- max(co2$year)
+n_countries <- co2 |> filter(!is.na(iso_code)) |> distinct(country) |> nrow()
+n_entities  <- n_distinct(co2$country)
+```
+
+Each row corresponds to a country or region in a given year. Besides individual countries, the dataset also contains aggregates such as the world as a whole and the continents. Given the size of the data, we only take a quick look at Italy, starting from the most recent years and going back in time.
+
+```{r echo=FALSE}
+# datatable(co2, rownames = FALSE, filter="top", options = list(pageLength = 10, scrollX = TRUE))
+co2 |>
+    filter(country == "Italy") |>
+    arrange(-year)
+    # |> glimpse()
+```
+
+In general terms, the dataset spans the period from `r year_min` to `r year_max` and contains `r comma(n_rows)` rows. Of the `r n_entities` distinct entities, `r n_countries` have an ISO code and are therefore countries or territories; this compares with the 195 states generally recognized worldwide. The remaining entities are aggregates (the world, continents and other groupings), which we must be careful not to count twice in country-level analyses.
+
+As for the columns, the dataset provides `r n_cols` variables for each observation, with coverage that is naturally richer for recent years. A full description of each variable is available in the [codebook](https://github.com/owid/co2-data/blob/master/owid-co2-codebook.csv). Among them, the most important for our purposes is `co2`, i.e. annual territorial CO₂ emissions (in million tonnes) from fossil fuels and industry, which is the measure of a country's carbon footprint on which most of the analysis is based. It is complemented by `co2_per_capita`, which normalises emissions by population and becomes central in the last part of the analysis.
+
+## Data Analysis
+
+### Emissions over time
+
+We begin with a stacked area chart to illustrate how global CO₂ emissions have changed over time and how they are distributed across continents. The x-axis represents time, starting in 1900 (an earlier start would compress the recent years), while the y-axis shows emission levels. Each colored area corresponds to a continent, allowing us to observe both regional contributions and their evolution over time. The combined height of the stacked areas represents total global CO₂ emissions in each year.
+
+We start with a stacked area chart, which is well suited to showing both the evolution of CO₂ emissions over time and their breakdown by region. Time is on the x-axis, starting from 1900 (an earlier start would compress the recent years), while the y-axis shows emission levels. Each colored area corresponds to a continent, allowing us to observe both regional contributions and their evolution over time. The height of the full stack is, by construction, the total emissions of the world in each year.
+
+```{r, echo=FALSE, dev='svglite', fig.ext='svg', out.width="100%"}
+source("plot_1.R")
+stack_plot(co2)
+```
+
+```{r, echo=FALSE, results='asis'}
+code <- paste(readLines("plot_1.R"), collapse = "\n")
+
+cat(
+'<details class="r-code-card">
+    <summary>
+        <span class="card-info">
+            <span class="card-title">Stacked-Area Plot Code</span>
+            <span class="card-subtitle">R source code - plot_1.R</span>
+        </span>
+        <span class="card-action">
+            Click to inspect
+            <span class="card-chevron"></span>
+        </span>
+    </summary>
+  <div class="card-body">
+````r\n', code, '\n````
+</details>\n',
+  sep = ""
+)
+```
+
+The chart shows that annual emissions in `r year_max` are roughly `r round(co2$co2[co2$country == "World" & co2$year == year_max] / co2$co2[co2$country == "World" & co2$year == 1900])` times higher than in 1900, a striking increase over little more than a century. Up to about 1950, emissions are dominated by Europe and North America. Asia then starts to grow and eventually becomes the dominant contributor. Around 1990, Europe and North America begin to reverse their trend: the decline is slight in both cases and somewhat more marked in Europe. Asia, by contrast, keeps growing, and its increase more than offsets the decline of the other two regions, although its growth no longer looks strictly linear. South America, Oceania and Africa contribute little in comparison, although Africa seems to be growing, albeit from a low base.
+
+The chart also reveals a curious feature: a few outliers close to the present day, where emissions fall markedly with respect to the previous year, against the overall trend. The first is 2020:
+
+```{r}
+world_emissions <- function(data, min_year, max_year) {
+    data |>
+        filter(
+            country == "World",
+            year >= min_year - 1,
+            year <= max_year
+        ) |>
+        arrange(year) |>
+        mutate(
+            Difference = co2 - lag(co2)
+        ) |>
+        filter(
+            year >= min_year
+        ) |>
+        select(
+              Year = year,
+              Emissions = co2,
+              Difference
+        )
+}
+
+world_emissions(co2, 2019, 2021)
+```
+
+This is hardly surprising, given the COVID-19 pandemic and the associated lockdowns. The second is 2009:
+
+```{r}
+world_emissions(co2, 2007, 2010)
+```
+
+which is plausibly related to the 2008 financial crisis.
+
+### Emissions by country in 2025
+
+Having analysed the evolution of emissions over time, we now change perspective and fix a single year: 2025, the most recent year available in the dataset. So far we have stopped at the level of continents; to go one level deeper, we use a circular packing chart, which here represents three nested levels: the world (outermost circle), the continents (intermediate circles) and the individual countries (innermost circles). The area of each circle is proportional to emissions, and labels are shown only for the 25 largest emitters, to keep the chart readable.
+
+```{r, echo=FALSE, dev='svglite', fig.ext='svg', out.width="100%"}
+source("plot_2.R")
+circular_plot(co2, yr=2025, lbls=25)
+```
+
+```{r, echo=FALSE, results='asis'}
+code <- paste(readLines("plot_2.R"), collapse = "\n")
+
+cat(
+'<details class="r-code-card">
+    <summary>
+        <span class="card-info">
+            <span class="card-title">Circular Packing Plot Code</span>
+            <span class="card-subtitle">R source code - plot_2.R</span>
+        </span>
+        <span class="card-action">
+            Click to inspect
+            <span class="card-chevron"></span>
+        </span>
+    </summary>
+  <div class="card-body">
+````r\n', code, '\n````
+</details>\n',
+  sep = ""
+)
+```
+
+The chart suggests a strong concentration of emissions in a few countries. China stands out by a wide margin, followed by the United States, India and Russia, and then by the remaining countries in decreasing order. The labels also reveal that, besides China and India, each with a population above one billion, Asia dominates the top 25 in terms of number of countries, whereas one might have expected Europe to do so. This observation motivates a closer study of concentration. It should be stressed, however, that we are deliberately setting aside population size and per capita emissions for the moment.
+
+### Concentration of emissions
+
+To quantify this concentration, we plot the Lorenz curve, with the cumulative share of countries on one axis and the cumulative share of emissions on the other, again for 2025.
+
+```{r, echo=FALSE, include=FALSE}
+country_emissions <- co2 |>
+    filter(
+        year == 2025,
+        !is.na(iso_code),
+        !str_starts(iso_code, "OWID"),
+        !is.na(co2),
+        co2 >= 0
+    ) |>
+    group_by(iso_code) |>
+    summarise(
+        co2 = sum(co2, na.rm = TRUE),
+        .groups = "drop"
+    )
+
+lorenz_curve <- Lc(country_emissions$co2)
+
+lc_df <- data.frame(p = lorenz_curve$p, L = lorenz_curve$L)
+```
+
+
+```{r, echo=FALSE, dev='svglite', fig.ext='svg', out.width="100%"}
+source("plot_3.R")
+lorenz_plot(lc_df)
+```
+
+```{r, echo=FALSE, results='asis'}
+code <- paste(readLines("plot_3.R"), collapse = "\n")
+
+cat(
+'<details class="r-code-card">
+    <summary>
+        <span class="card-info">
+            <span class="card-title">Lorenz Plot Code</span>
+            <span class="card-subtitle">R source code - plot_3.R</span>
+        </span>
+        <span class="card-action">
+            Click to inspect
+            <span class="card-chevron"></span>
+        </span>
+    </summary>
+  <div class="card-body">
+````r\n', code, '\n````
+</details>\n',
+  sep = ""
+)
+```
+
+The curve departs considerably from the line of perfect equality, which we confirm with the Gini coefficient:
+
+```{r}
+gini_2025 <- Gini(lc_df$L)
+```
+
+```{r, echo=FALSE}
+gini_2025
+```
+
+A Gini coefficient of `r round(gini_2025, 2)` indicates a high level of inequality in the distribution of the CO2 emission across countries. However, the aim of this chart is not merely to show concentration, but to highlight two facts at once:
+
+- half of the countries account for less than 1% of global emissions;
+- the top 10% of countries account for about 90% of global emissions.
+
+Once more, we have worked with countries as units rather than with population. This is not meant to stress that these countries are the "worst" emitters, which would require a per capita perspective, but to reflect the fact that reducing and containing global emissions depends on the political and social action of the governments of a limited number of countries.
+
+### Per capita emissions of the top 10 emitters
+
+Since we want to focus on this small subset of countries, we can formulate the key *research question* of this analysis:
+
+> Among the top 10 emitting countries, has there been an effort to limit the growth of, or to reduce, per capita CO₂ emissions?
+
+To answer it, we focus on the last 10 years and use a line plot inspired by the bump chart, a variant that visualizes the rank order of categorical data, and its changes, along an ordered dimension. Years are on the x-axis and per capita emissions on the y-axis. Unlike a classic bump chart, which plots ranks, we plot the actual values: the vertical order of the lines still conveys each country's rank, while the magnitude of the changes is preserved, which is essential to assess whether per capita emissions have genuinely fallen. The top 10 countries are selected on the basis of their total emissions in 2025.
+
+```{r, echo=FALSE, dev='svglite', fig.ext='svg', out.width="100%"}
+source("plot_4.R")
+bump_plot(co2)
+```
+
+```{r, echo=FALSE, results='asis'}
+code <- paste(readLines("plot_4.R"), collapse = "\n")
+
+cat(
+'<details class="r-code-card">
+    <summary>
+        <span class="card-info">
+            <span class="card-title">Bump Plot Code</span>
+            <span class="card-subtitle">R source code - plot_4.R</span>
+        </span>
+        <span class="card-action">
+            Click to inspect
+            <span class="card-chevron"></span>
+        </span>
+    </summary>
+  <div class="card-body">
+````r\n', code, '\n````
+</details>\n',
+  sep = ""
+)
+```
+
+India and China, the two most populous countries, show a recent increase. By contrast, the efforts of Japan and Germany are visible, especially those of Germany, which drops from fifth to eighth place in the ranking, with a fall of at least 25%. The remaining countries show little or no decline, and are essentially constant.
+
+*R.Q. Answer:* For most of the top 10 emitters, per capita emissions have remained roughly constant. The problem is that this stability coexists with population growth, which offsets even the modest reductions observed and therefore pushes total emissions up.
+
+### Conclusions and limitations
+
+Combining the first and last charts, it is clear that current efforts to limit CO₂ emissions are not sufficient to halt their growth. Even more worryingly, halting growth would not be enough: emissions would ideally have to decline.
+
+It's also important to address some of the limitations of this analysis:
+
+- **Population.** Population was set aside in the concentration analysis, and it enters the per capita analysis only indirectly. A more rigorous treatment should model its contribution explicitly, for example by decomposing changes in total emissions into population, per capita and intensity effects.
+- **Scope of the variable.** We considered only territorial CO₂ emissions from fossil fuels and industry. Consumption-based emissions (which account for trade), land-use change and other greenhouse gases are not captured, and may alter the ranking of countries.
+- **Breadth of the data.** The dataset offers a vast amount of information, and a more thorough analysis would require advanced methods, both in depth (e.g. causal drivers of emissions) and in breadth (e.g. other variables, regions and time windows).
+
+<!-- Footer -->
+<hr/>
+<p style="text-align: center;">Created by <a href="https://github.com/xomarpvt/">Omar Paviotti</a></p>
+<p style="text-align: center;"><span style="color: #808080;"><em>omar.paviotti@spes.uniud.it</em></span></p>

@@ -5,3 +5,6 @@
 *.bat
 *.Rproj.user
 *.rds
+/10-footprint/frames/
+/10-footprint/other/
+/10-footprint/output/uncompressed_artwork.mp4
