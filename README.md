@@ -20,3 +20,5 @@ Choose one of the following challenges:
 8. **The qualities of diamonds** → [View Challenge 8](https://xomarpvt.github.io/data-challenge/08-diamonds/main.html)
 9. **Global warming through data** → [View Challenge 9](https://xomarpvt.github.io/data-challenge/09-globewarm/main.html)
 10. **The carbon footprint of nations** → [View Challenge 10](https://xomarpvt.github.io/data-challenge/10-footprint/main.html)
+11. **A dolphin social network** → [View Challenge 11](https://xomarpvt.github.io/data-challenge/11-dolphins/main.html)
+12. **European natural gas pipeline network** → [View Challenge 12](https://xomarpvt.github.io/data-challenge/12-gas/main.html)

@@ -1,0 +1,353 @@
+---
+title: "ADS - Data Challenge 11: A dolphin social network"
+# subtitle: "Subtitle"
+author: "Omar Paviotti"
+date: "2026-12-07"
+output:
+  prettydoc::html_pretty:
+    theme: tactile
+    highlight: github
+    css: styles.css
+---
+
+<!-- Header -->
+<img src="https://staging.svgrepo.com/show/432982/assignment.svg" width="30" alt="Assignment logo">
+[Assignment](<https://users.dimi.uniud.it/~massimo.franceschet/ns/plugandplay/challenges/dolphins/dolphins.html>)
+
+<img src="https://www.r-project.org/logo/Rlogo.svg" width="30" alt="R logo">
+[Markdown](<https://github.com/xomarpvt/data-challenge/blob/main/11-dolphins/main.Rmd>)
+
+```{r setup, include=FALSE}
+library(knitr)
+library(kableExtra)
+library(tidyverse)
+library(tidygraph)
+library(ggraph)
+library(corrplot)
+
+opts_chunk$set(
+    echo = TRUE,
+    error = FALSE,
+    warning = FALSE
+)
+```
+
+## Introduction & Dataset
+
+David Lusseau, a researcher at the University of Aberdeen, observed the dolphins of Doubtful Sound, a large fiord in Fiordland, in the far south-west of New Zealand. Whenever a school of dolphins was encountered in the fiord between 1995 and 2001, each adult member was photographed and identified by the natural markings on its dorsal fin. This information was used to determine how often two individuals were seen together. Lusseau defined social acquaintances in the network as preferred companionships, that is, individuals seen together more often than expected by chance. He then built a social network of 62 dolphins and 159 undirected ties representing preferred companionships. The result of this work is two datasets, here available as *.csv* files.
+
+**Dolphins** contains the names and sex of the dolphins (male, female or unknown), plus an id, which is their implicit index. These will be the *nodes* of the dolphin graph. We import it, compute the id, set sex as a factor and take a glimpse:
+
+```{r}
+dolphin_nodes <- read.csv("data/dolphin_nodes.csv",
+                          header = TRUE, stringsAsFactors = FALSE)
+dolphin_nodes$sex <- factor(dolphin_nodes$sex, levels = c("M", "F", "U"))
+dolphin_nodes$id <- seq_len(nrow(dolphin_nodes))
+```
+
+```{r, echo=FALSE}
+glimpse(dolphin_nodes)
+```
+
+**Ties** contains the relations between dolphins. These will be the *edges* of the dolphin graph. We import it as well and take a glimpse:
+
+```{r}
+dolphin_edges <- read.csv("data/dolphin_edges.csv",
+                          header = TRUE, colClasses = c("integer", "integer"))
+```
+
+```{r, echo=FALSE}
+glimpse(dolphin_edges)
+```
+
+## Dolphin Social Network
+
+Now we combine the two datasets into a graph data structure:
+
+```{r}
+dolphins <- tbl_graph(
+    nodes = dolphin_nodes,
+    edges = dolphin_edges,
+    directed = FALSE
+)
+```
+
+and visualize it:
+
+```{r, echo=FALSE, dev='svglite', fig.ext='svg', out.width="100%"}
+ggraph(dolphins, layout = "kk") +
+    geom_edge_link(
+        colour = "grey70",
+        alpha = 0.4
+    ) +
+    geom_node_point(
+        aes(colour = sex),
+        size = 4
+    ) +
+    scale_colour_manual(
+        values = c(
+            M = "skyblue",
+            F = "pink",
+            U = "grey60"
+        ),
+        limits = c("M", "F", "U"),
+        breaks = c("M", "F", "U"),
+        labels = c(
+            M = "Male",
+            F = "Female",
+            U = "Unknown"
+        ),
+        name = "Sex",
+        drop = FALSE
+    ) +
+    labs(
+        title = "Dolphin Social Network",
+        subtitle = "Doubtful Sound, 1995–2001"
+    ) +
+    theme_graph() +
+    theme(
+        plot.title = element_text(
+        size = 16,
+        face = "bold",
+        hjust = 0.5
+        ),
+        plot.subtitle = element_text(
+            size = 11,
+            hjust = 0.5
+        ),
+        legend.position = "right"
+    )
+```
+
+## Data Challenge
+
+### RQ1: Dolphin Ties
+
+We begin with the first research question, which asks whether tied dolphins are friends or lovers. These labels are obviously a playful way of phrasing the question. Strictly speaking, the ties in the dataset represent frequent associations rather than friendships or romantic relationships. Nevertheless, with the graph at our disposal, we first identify the three possible sex combinations between two dolphins:
+
+- male-male: same sex, *friends*
+- female-female: same sex, *friends*
+- male-female: opposite sex, *lovers*
+
+Recall that the network is undirected, and that for this analysis we exclude dolphins of unknown sex. We then compare the ties, treating same-sex ties as friendship and opposite-sex ties as love.
+
+```{r}
+sex_pairs <- dolphins |>
+    activate(nodes) |>
+    filter(sex != "U") |>  # excludes U dolphins
+    activate(edges) |>
+    mutate(
+        sex_pair = case_when(
+            .N()$sex[from] == "M" & .N()$sex[to] == "M" ~ "MM",
+            .N()$sex[from] != .N()$sex[to] ~ "MF",
+            .N()$sex[from] == "F" & .N()$sex[to] == "F" ~ "FF"
+        )
+    ) |>  # computes sex pairs
+    activate(edges) |>
+    as_tibble() |>
+    count(sex_pair)  # counts the pairs
+```
+
+We show the results, together with the number of dolphins of each sex:
+
+```{r, echo=FALSE}
+sex_pairs |>
+    mutate(
+        sex_pair = recode(
+            sex_pair,
+                FF = "Female-Female",
+                MF = "Male-Female",
+                MM = "Male-Male"
+        )
+    ) |>
+    kable(
+        col.names = c("Sex combination", "Number of edges"),
+        caption = "Social associations by sex combination"
+    )
+```
+
+```{r, echo=FALSE}
+sex_pairs |>
+    mutate(
+        sex_pair = if_else(sex_pair == "MF", "Love", "Friendship")
+    ) |>
+    group_by(sex_pair) |>
+    summarise(n = sum(n), .groups = "drop") |>
+    kable(
+        col.names = c("Association type", "Number of edges"),
+        caption = "Social associations by sex similarity"
+    )
+```
+
+```{r, echo=FALSE}
+dolphin_nodes |>
+    filter(sex != "U") |>
+    summarise(
+        `Male dolphins` = sum(sex == "M"),
+        `Female dolphins` = sum(sex == "F")
+    ) |>
+    kable(
+        caption = "Dolphin population by sex",
+        align = "c"
+    )
+```
+
+Friendship ties are more than twice as numerous as love ties, so friendship prevails. Within the friendship category, male-male ties outnumber female-female ones, but this is most likely explained by the larger male population. That said, the network is small enough that this question could have been answered approximately simply by inspecting the graph.
+
+### RQ2: Centrality Measures
+
+The second research question asks us to compute some centrality measures on this social network, namely degree, closeness, betweenness and PageRank, and to verify whether female dolphins perform better than male ones on these metrics.
+
+Centrality measures indicate how important or influential a node is in a network. We briefly recall the idea behind each one:
+
+- **Degree centrality**: the relevance of a node depends on the number of relations it has. The more connections, the higher its centrality.
+- **Closeness centrality**: the relevance of a node depends on its proximity to the other nodes in the network. The closer it is to the others, the higher its centrality.
+- **Betweenness centrality**: the relevance of a node depends on how often it acts as a bridge between other nodes in the network. The more frequently a node lies on the shortest paths connecting other nodes, the higher its centrality.
+- **PageRank centrality**: the relevance of a node depends not only on the number of connections it receives, but especially on the importance of the nodes linking to it (a recursive definition). The more connections it receives from highly influential nodes, the higher its centrality.
+
+We compute them all in a single step, again excluding unknowns:
+
+```{r}
+dolphins_centrality <- dolphins |>
+    activate(nodes) |>
+    filter(sex != "U") |>
+    mutate(
+        degree = centrality_degree(
+            mode = "all",
+            loops = FALSE
+        ),
+        closeness = centrality_closeness(
+            mode = "all",
+            normalized = TRUE
+        ),
+        betweenness = centrality_betweenness(
+            directed = FALSE,
+            normalized = TRUE
+        ),
+        pagerank = centrality_pagerank(
+            directed = FALSE
+        )
+    )
+```
+
+We can check the result:
+
+```{r, echo=FALSE}
+dolphins_centrality |>
+    activate(nodes) |>
+    as_tibble() |>
+    select(-sex, -id) |>
+    glimpse()
+```
+
+We then group by sex, compute the means and show them:
+
+```{r}
+dolphins_centrality_mean <- dolphins_centrality |>
+    activate(nodes) |>
+    as_tibble() |>
+    group_by(sex) |>
+    summarise(
+        Degree = mean(degree, na.rm = TRUE),
+        Closeness = mean(closeness, na.rm = TRUE),
+        Betweenness = mean(betweenness, na.rm = TRUE),
+        PageRank = mean(pagerank, na.rm = TRUE),
+    .groups = "drop"
+    )
+```
+
+```{r, echo=FALSE}
+dolphins_centrality_mean |>
+    mutate(
+        sex = recode(sex, M = "Male", F = "Female")
+    ) |>
+    pivot_longer(
+        cols = -sex,
+        names_to = "Centrality",
+        values_to = "Mean"
+    ) |>
+    tidyr::pivot_wider(
+        names_from = sex,
+        values_from = Mean
+    ) |>
+    kable(
+        digits = 3,
+        col.names = c("Centrality", "Male", "Female"),
+        caption = "Mean centrality measures by sex",
+        align = "c"
+    )
+```
+
+
+
+As an aside, median values were also checked and showed similar patterns. PageRank is very close for the two sexes, and its notion of "importance" is probably not very meaningful here. Closeness centrality was slightly higher among females, although its interpretative value is limited in this context, given that the network represents a single fiord and comprises a relatively small population. Degree centrality is approximately `0.5` points higher among females, suggesting that, on average, they have more connections with other dolphins. Betweenness centrality is approximately 50% higher among females, suggesting that they more frequently act as bridges in the social network. Overall, these results indicate a tendency for female dolphins to exhibit higher centrality, particularly in terms of degree and betweenness. Nevertheless, these differences should be interpreted as descriptive patterns rather than evidence of statistically significant sex-related differences.
+
+### RQ3: Centrality Correlation
+
+The final question asks us to study the correlation among the four centrality measures and to visualize it using the R package `corrplot`, a visual exploratory tool for correlation matrices.
+
+We use the graph with the centrality measures computed for each node and calculate pairwise Spearman correlations, which are based on ranks, obtaining a matrix containing all the pairwise correlations:
+
+```{r}
+cor_matrix <- dolphins_centrality |>
+    activate(nodes) |>
+    as_tibble() |>
+    select(Degree=degree, Closeness=closeness, Betweenness=betweenness, PageRank=pagerank) |>
+    cor (
+        method = "spearman",
+        use = "pairwise.complete.obs"
+    )
+```
+
+```{r, echo=FALSE}
+kable(
+    round(cor_matrix, 3),
+    caption = "Spearman's Correlation Matrix of Centrality Measures",
+    align = "c",
+    booktabs = TRUE) |>
+    kable_styling(
+        bootstrap_options = c("striped", "hover", "condensed"),
+        full_width = FALSE,
+        position = "center"
+    )
+```
+
+We now visualize it with the following correlogram:
+
+```{r, dev='svglite', fig.ext='svg', out.width="100%"}
+cor_matrix |>
+    corrplot(
+        method = "circle",
+        type = "lower",
+        col = colorRampPalette(
+            c("#2C7BB6", "#ABD9E9", "#FFFFBF", "#FDAE61", "#D7191C")
+            )(200),
+        col.lim     = c(0.5, 1),
+        is.corr     = FALSE,
+        addCoef.col = "black",
+        number.cex  = 0.85,
+        tl.col      = "black",
+        tl.cex      = 1.2,
+        tl.srt      = 45,
+        cl.cex      = 0.9,
+        cl.length   = 6,
+        cl.ratio    = 0.12,
+        diag        = TRUE,
+        outline     = TRUE,
+        title       = "Spearman's Correlation Between Centrality Measures",
+        mar         = c(2, 0, 3, 0)
+)
+```
+
+As hypothesized earlier, degree and PageRank are extremely correlated: the concept of endorsement is hard to apply to a dolphin network, so PageRank adds little information here. Closeness is the measure that is least correlated with the others, probably because the network is small and compact. Betweenness is highly correlated with all the other measures, suggesting that bridging roles depend partly, but not entirely, on having many ties.
+
+## Conclusions and Limitations
+
+Overall, most associations in the network are between dolphins of the same sex, and female dolphins appear slightly more central than males, mainly through higher degree and betweenness. Although the four centrality measures are strongly related, in this context degree and betweenness are particularly relevant, while PageRank appears largely redundant.
+
+We also acknowledge a few limitations of this analysis. For the first research question, our definition of love and friendship has no scientific background; a more rigorous analysis would need insight into how dolphins actually interact. For the second question we excluded dolphins of unknown sex, though they could have been included. Moreover, the population is small, so the results are indicative rather than conclusive. A natural extension would be to include additional fiords and larger dolphin populations. Finally, regarding the third research question, only one correlation method (Spearman's rank correlation) was used.
+
+<!-- Footer -->
+<hr/>
+<p style="text-align: center;">Created by <a href="https://github.com/xomarpvt/">Omar Paviotti</a></p>
+<p style="text-align: center;"><span style="color: #808080;"><em>omar.paviotti@spes.uniud.it</em></span></p>

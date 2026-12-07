@@ -1,0 +1,266 @@
+---
+title: "ADS - Data Challenge 12: European natural gas pipeline network"
+# subtitle: "Subtitle"
+author: "Omar Paviotti"
+date: "2026-12-07"
+output:
+  prettydoc::html_pretty:
+    theme: tactile
+    highlight: github
+    css: styles.css
+---
+
+<!-- Header -->
+<img src="https://staging.svgrepo.com/show/432982/assignment.svg" width="30" alt="Assignment logo">
+[Assignment](<https://users.dimi.uniud.it/~massimo.franceschet/ns/plugandplay/challenges/gas/gas.html>)
+
+<img src="https://www.r-project.org/logo/Rlogo.svg" width="30" alt="R logo">
+[Markdown](<https://github.com/xomarpvt/data-challenge/blob/main/12-gas/main.Rmd>)
+
+```{r setup, include=FALSE}
+library(knitr)
+library(kableExtra)
+library(tidyverse)
+library(tidygraph)
+library(igraph)
+library(ggraph)
+
+source("plot_1.R")
+source("plot_2.R")
+
+opts_chunk$set(
+    echo = TRUE,
+    error = FALSE,
+    warning = FALSE
+)
+```
+
+## Introduction & Dataset
+
+The [International Energy Agency (IEA)](https://www.iea.org/) provides data on the European natural gas pipeline network, which we represent as an *undirected graph*. In this graph, *nodes* represent European countries, while *edges* represent the pipelines connecting them and through which natural gas flows. Each edge is weighted according to the cumulative gas flow between countries.
+
+Studying this network could be particularly interesting in the context of the Russo-Ukrainian War and its potential impact on the structure, connectivity, and resilience of the European gas network.
+
+The graph is provided as an `.xml` file in GraphML format. The file contains a list of node-level keys, including each country's `id`, `name`, and `short name`, followed by a list of edges containing the source and target node IDs and the corresponding edge weight.
+
+Since the data are already structured in GraphML format, we can simply import the file, update the column names, and explicitly define the node IDs:
+
+```{r}
+gas <- read_graph("data/gas.xml", format = "graphml") |>
+    as_tbl_graph() |>
+    activate(nodes) |>
+    mutate(id = row_number()) |>
+    rename(country=name)
+    
+```
+
+We can now take a first look at the nodes and edges:
+
+```{r}
+gas |>
+    glimpse()
+```
+
+Finally, we visualize the network, displaying edges weighted by cumulative gas flows:
+
+```{r, echo=FALSE, dev='svglite', fig.ext='svg', out.width="100%", fig.asp=0.6}
+base_plot(gas)
+```
+
+```{r, echo=FALSE, results='asis'}
+code <- paste(readLines("plot_1.R"), collapse = "\n")
+
+cat(
+'<details class="r-code-card">
+    <summary>
+        <span class="card-info">
+            <span class="card-title">Base Network Plot Code</span>
+            <span class="card-subtitle">R source code - plot_1.R</span>
+        </span>
+        <span class="card-action">
+            Click to inspect
+            <span class="card-chevron"></span>
+        </span>
+    </summary>
+  <div class="card-body">
+````r\n', code, '\n````
+</details>\n',
+  sep = ""
+)
+```
+
+## Data Challenge
+
+The aim of this challenge is to compute and compare **Katz centrality** and **power** on the European gas network, whose nodes are countries and whose edges are undirected pipelines weighted by cumulative gas flow. The comparison identifies *powerful countries that are not central* and *central countries that are not powerful*. Finally, the network is plotted with node size proportional to power and centrality, and edge width proportional to gas flow.
+
+### 1. Katz centrality
+
+Katz centrality measures the importance of a node by the number of walks reaching it, with weights that decay geometrically with walk length:
+
+$$
+\mathbf{x} = \beta (I - \alpha A)^{-1} = \beta \sum_{i=0}^{\infty} (\alpha A)^i,
+\qquad 0 < \alpha < \frac{1}{\rho(A)},
+$$
+
+where $\beta$ is the baseline centrality given to every node. We set $\beta = \mathbf{1}$ (`exo = 1`) and $\alpha = 0.85/\lambda_{\max}$. Since $\beta$ is constant, it only rescales the scores and does not affect the ranking. Katz therefore highlights *interconnection hubs*, countries well connected to the rest of the network through direct and short indirect links.
+
+```{r}
+A <- as_adjacency_matrix(gas, attr = "weight", sparse = FALSE)
+
+lambda_max <- max(Re(eigen(A, only.values = TRUE)$values))
+alpha <- 0.85 / lambda_max
+
+gas <- gas |>
+    activate(nodes) |>
+    mutate(
+        katz = tidygraph::centrality_alpha(
+            alpha = alpha, exo = 1, weights = weight
+        )
+    )
+```
+
+```{r}
+gas |>
+    activate(nodes) |>
+    as_tibble() |>
+    arrange(desc(katz)) |>
+    select(country, katz)
+```
+
+**Conclusion.** Katz centrality is led by Germany, the Netherlands, the Czech Republic and Belgium, confirming that the core of the European gas network lies in North-Central Europe. These countries are interconnection hubs, linked directly and indirectly to many well-connected partners through high-flow pipelines. Russia also ranks in the top ten, reflecting a few very heavy links towards central nodes rather than broad connectivity.
+
+### 2. Power
+
+Classical centrality does not necessarily capture importance. Power is defined recursively through the division operator: a node is powerful if it is connected to nodes that are *not* powerful, which depend on it. The power vector solves
+
+$$
+\mathbf{x} = \mathbf{x} \div A, \qquad \mathbf{x} \div A = \frac{1}{\mathbf{x}}\, A, \quad \text{i.e.} \quad (\mathbf{x} \div A)_i = \sum_j \frac{A_{ji}}{x_j},
+$$
+
+so each neighbour contributes the weight of the link divided by its own power: a high score requires heavy links to weak neighbours. The solution is computed iteratively from $\mathbf{x}_0 = \mathbf{1}$ with $\mathbf{x}_k = \mathbf{x}_{k-1} \div A$. The sequence does not converge in general, but its even terms $r_k = \mathbf{x}_{2k}$ and odd terms $c_k = \mathbf{x}_{2k+1}$ do, to proportional vectors, and a rescaling of $\mathbf{r}$ solves the power equation. To avoid zero denominators, the iteration runs on the damped matrix $A + dI$ with $d = 0.15$, which is equivalent to adding to each node a self-loop of weight $d$.
+
+```{r}
+power <- function(A, t) {
+    n    <- dim(A)[1]
+    x0   <- rep(0, n)    # x_2k
+    x1   <- rep(1, n)    # x_2k+1
+    x2   <- rep(1, n)    # x_2k+2
+    diff <- 1
+    eps  <- 1 / 10^t
+    iter <- 0
+    while (diff > eps) {
+        x0   <- x1
+        x1   <- x2
+        x2   <- (1 / x2) %*% A
+        diff <- sum(abs(x2 - x0))
+        iter <- iter + 1
+    }
+    # it holds now: alpha * x2 = (1 / x2) A
+    alpha <- ((1 / x2) %*% A[, 1]) / x2[1]
+    # hence sqrt(alpha) * x2 = (1 / (sqrt(alpha) * x2)) A
+    x2 <- sqrt(alpha) %*% x2
+    list(vector = as.vector(x2), iter = iter)
+}
+
+damping <- 0.15
+Ad <- A + diag(damping, nrow(A))
+
+gas <- gas |>
+    activate(nodes) |>
+    mutate(power = power(Ad, 6)$vector)
+```
+
+```{r}
+gas |>
+    activate(nodes) |>
+    as_tibble() |>
+    arrange(desc(power)) |>
+    select(country, power)
+```
+
+**Conclusion.** Power is led by Germany, followed by Italy, the Slovak Republic, Turkey and Spain. Germany, the Slovak Republic, the United Kingdom, Belgium, the Netherlands and France appear in the top ten of both measures, but Italy, Turkey, Spain and Romania enter it, while the Czech Republic, Norway, Austria and Russia leave it. These countries are not necessarily the best integrated: this is consistent with them being linked, through heavy pipelines, to neighbours with little power of their own.
+
+### 3. Powerful but not central, central but not powerful
+
+To compare the two measures we rank countries by each and compute the rank gap, $\text{gap} = \text{rank}_{Katz} - \text{rank}_{power}$. A large positive gap flags countries that are more powerful than central; a large negative gap flags countries that are more central than powerful.
+
+```{r}
+gap <- gas |>
+    activate(nodes) |>
+    as_tibble() |>
+    mutate(
+        rank_katz  = rank(-katz),
+        rank_power = rank(-power),
+        gap        = rank_katz - rank_power
+    ) |>
+    select(country, katz, power, rank_katz, rank_power, gap)
+```
+
+**Powerful but not central.**
+
+```{r}
+gap |> arrange(desc(gap)) |> slice_head(n = 5)
+```
+
+Turkey (21st on Katz, 4th on power), Spain (20th, 5th) and Italy (14th, 2nd) show the largest gaps, followed by Latvia (22nd, 12th). They are not hubs of the network, but their neighbours have little power of their own, so each of their links counts more in the recursion.
+
+**Central but not powerful.**
+
+```{r}
+gap |> arrange(gap) |> slice_head(n = 5)
+```
+
+The Czech Republic (3rd on Katz, 16th on power), Austria (8th, 20th) and Switzerland (13th, 23rd) are well integrated in the network, but their neighbours are themselves powerful, which discounts their contributions.
+
+```{r}
+cor(gap$katz, gap$power, method = "spearman")
+```
+
+The Spearman correlation between the two rankings is 0.82: the measures largely agree, since large, well-connected countries score high on both, and differ at the margin, in the countries discussed above.
+
+### 4. Network visualisation
+
+The network is plotted with node size proportional to Katz centrality and to power (one plot each), and edge width proportional to gas flow. The layout is identical in the two plots, so they can be compared directly.
+
+```{r, echo=FALSE, dev='svglite', fig.ext='svg', out.width="100%"}
+centrality_plot(gas, "katz")
+```
+
+```{r, echo=FALSE, dev='svglite', fig.ext='svg', out.width="100%"}
+centrality_plot(gas, "power")
+```
+
+```{r, echo=FALSE, results='asis'}
+code <- paste(readLines("plot_2.R"), collapse = "\n")
+
+cat(
+'<details class="r-code-card">
+    <summary>
+        <span class="card-info">
+            <span class="card-title">Centrality Network Plot Code</span>
+            <span class="card-subtitle">R source code - plot_2.R</span>
+        </span>
+        <span class="card-action">
+            Click to inspect
+            <span class="card-chevron"></span>
+        </span>
+    </summary>
+  <div class="card-body">
+````r\n', code, '\n````
+</details>\n',
+  sep = ""
+)
+```
+
+## Conclusions
+
+Katz centrality and power capture two related but distinct dimensions of the European gas network, which largely agree (Spearman $\rho = 0.82$). Katz identifies the North-Central European hubs (Germany, the Netherlands, the Czech Republic, Belgium), which are well integrated through high-flow links. Power rewards countries whose neighbours have little power of their own: Turkey, Spain and Italy are powerful without being central, whereas the Czech Republic, Austria and Switzerland are central without being powerful, since their partners are themselves strong. Finally, Germany tops both rankings. These results describe the topology of the network and should not be interpreted as direct measures of energy security or market power, since they do not account for factors such as gas production, import dependency, alternative supply sources or infrastructure capacity.
+
+## Limitations
+
+The network is undirected and aggregated at country level, so the indices cannot distinguish exporters from importers or capture the internal structure of national networks, and the data are a single snapshot with no time dimension. Both measures use cumulative flows as weights and are therefore dominated by high-volume links, and the scores of peripheral countries are close to the baseline, which makes their rank gaps unreliable. Results also depend on the parameters, fixed at $\alpha = 0.85/\lambda_{\max}$ for Katz and $d = 0.15$ for power, and no sensitivity analysis was performed; since $d$ is an absolute shift, its effect depends on the scale of the flow weights.
+
+<!-- Footer -->
+<hr/>
+<p style="text-align: center;">Created by <a href="https://github.com/xomarpvt/">Omar Paviotti</a></p>
+<p style="text-align: center;"><span style="color: #808080;"><em>omar.paviotti@spes.uniud.it</em></span></p>
