@@ -1,0 +1,407 @@
+---
+title: "ADS - Data Challenge 13: Interdisciplinarity and autarchy in science"
+author: "Omar Paviotti"
+date: "2026-12-14"
+output:
+  prettydoc::html_pretty:
+    theme: tactile
+    highlight: github
+    css: styles.css
+---
+
+<!-- Header -->
+<img src="https://staging.svgrepo.com/show/432982/assignment.svg" width="30" alt="Assignment logo">
+[Assignment](<https://users.dimi.uniud.it/~massimo.franceschet/ns/plugandplay/challenges/interdisciplinarity/flows.html>)
+
+<img src="https://www.r-project.org/logo/Rlogo.svg" width="30" alt="R logo">
+[Markdown](<https://github.com/xomarpvt/data-challenge/blob/main/13-disciplines/main.Rmd>)
+
+```{r setup, include=FALSE}
+library(knitr)
+library(kableExtra)
+library(tidyverse)
+library(tidygraph)
+library(igraph)
+library(ggraph)
+library(patchwork)
+
+source("plot_1.R")
+source("plot_2.R")
+
+opts_chunk$set(
+    echo = TRUE,
+    error = FALSE,
+    warning = FALSE
+)
+```
+
+## Introduction & Dataset
+
+The paper by Franceschet and Colavizza, *Quantifying the higher-order influence of scientific publications* ([Scientometrics 125, 951–963, 2020](https://doi.org/10.1007/s11192-020-03580-9)), studies the impact of citations by taking into account the indirect influence that publications exert on new publications through chains of citations.
+
+The dataset is the in-house version of the Web of Science maintained by the Centre for Science and Technology Studies (CWTS), Leiden University. It covers the years 2000 to 2016 (inclusive) and includes 17,932,523 publications and 190,550,206 citations among them. A further 444,436 synchronous citations were discarded to guarantee that the citation graph is a DAG.
+
+Here we use an aggregated version of this dataset at the level of scientific disciplines, which we import step by step. We start with the names of the disciplines, stored one per line in a *.txt* file:
+
+```{r}
+disciplines <- scan("data/disciplines.txt", what = character(0), sep = "\n")
+```
+
+The total number of disciplines is:
+
+```{r}
+ndisc = length(disciplines)
+```
+
+```{r, echo=FALSE}
+ndisc
+```
+
+Each discipline has a size, namely its number of papers. The sizes are stored in another *.txt* file, one value per line:
+
+```{r}
+sizes <- scan("data/sizes.txt", what = numeric(0), sep = "\n")
+```
+
+Disciplines and their sizes are the **nodes** of our graph. Finally, we read the absolute flow matrix: the entry in row $i$ and column $j$ is the absolute flow of citations from discipline $i$ to discipline $j$. The file contains one matrix row per line, with comma-separated values, hence we fill the matrix by row:
+
+```{r}
+flows <- matrix(
+    scan("data/flows.txt", what = numeric(0), sep = ","),
+    nrow = ndisc,
+    ncol = ndisc,
+    byrow = TRUE
+)
+```
+
+This flow matrix defines the weighted **edges** of our graph. We obtain the adjacency matrix by assigning the discipline names to its rows and columns:
+
+```{r}
+adj <- flows
+rownames(adj) <- colnames(adj) <- disciplines
+```
+
+Then we build a **weighted directed graph** from the adjacency matrix. Self-loops are kept (`diag = TRUE`), since they represent citations within the same discipline. The penultimate step assigns the sizes to the nodes:
+
+```{r}
+citations <- graph_from_adjacency_matrix(
+    adj,
+    mode     = "directed",
+    weighted = TRUE,
+    diag     = TRUE
+) |>
+    as_tbl_graph() |>
+    activate(nodes) |>
+    mutate(size = sizes) |>
+    rename(discipline = name)
+```
+
+```{r}
+glimpse(citations)
+```
+
+We conclude the introduction with a first representation of the citation network, drawn as a *circular layout* of a weighted directed graph. Nodes are disciplines, sized by their number of papers, and arcs are citation flows between them, with width and transparency proportional to the flow on a logarithmic scale. Self-loops are omitted and only the strongest $10\%$ of flows are shown, to keep the picture readable.
+
+```{r, echo=FALSE, dev='svglite', fig.ext='svg', out.width="100%", fig.width=8, fig.height=8}
+circular_plot(citations)
+```
+
+```{r, echo=FALSE, results='asis'}
+code <- paste(readLines("plot_1.R"), collapse = "\n")
+
+cat(
+'<details class="r-code-card">
+    <summary>
+        <span class="card-info">
+            <span class="card-title">Citation Network Circular Plot Code</span>
+            <span class="card-subtitle">R source code - plot_1.R</span>
+        </span>
+        <span class="card-action">
+            Click to inspect
+            <span class="card-chevron"></span>
+        </span>
+    </summary>
+  <div class="card-body">
+````r\n', code, '\n````
+</details>\n',
+  sep = ""
+)
+```
+
+## Data Challenge
+
+We investigate four research questions on the data.
+
+### 1. Absolute citation counts
+
+> **Research Question:** *What are the most self-citing disciplines? And the most cited ones?*
+
+To answer this question we work on the weights of the edges. Self-citations correspond to the self-loops of the graph, so for the first part we keep only the loops and discard all other edges.
+
+```{r}
+self_citations <- citations |>
+    activate(edges) |>
+    filter(edge_is_loop()) |>
+    as_tibble() |>
+    mutate(discipline = disciplines[from]) |>
+    select(discipline, self_citations = weight) |>
+    arrange(desc(self_citations))
+```
+
+The top 10 self-citing disciplines are:
+
+```{r, echo=FALSE}
+head(self_citations, 10)
+```
+
+For the second part we consider the incoming edges of each node (discipline) and sum their weights. This is exactly the weighted in-degree of the node. Since we have just computed the self-citations, we also report the in-degree obtained by excluding the self-loops.
+
+```{r}
+most_citations <- citations |>
+    activate(nodes) |>
+    mutate(in_citations = centrality_degree(
+        weights = weight, mode = "in", loops = TRUE)) |>
+    mutate(in_citations_no_self = centrality_degree(
+        weights = weight, mode = "in", loops = FALSE)) |>
+    as_tibble() |>
+    arrange(desc(in_citations)) |>
+    select(discipline, in_citations, in_citations_no_self)
+```
+
+The top 10 most-cited disciplines are:
+
+```{r, echo=FALSE}
+head(most_citations, 10)
+```
+
+The two rankings are very similar, and for every discipline the self-citations dominate the received citations. Looking more closely at the results, we identify an important issue: as the graph visualization above suggests, the ranking of absolute citations is largely determined by the size of the disciplines. We verify this by computing Pearson's correlation between size and, respectively, self-citations and received citations:
+
+```{r}
+citations |>
+    activate(nodes) |>
+    select(discipline, size) |>
+    as_tibble() |>
+    inner_join(
+        self_citations,
+        by = "discipline",
+        copy = TRUE
+    ) |>
+    inner_join(
+        most_citations,
+        by = "discipline",
+        copy = TRUE
+    ) |>
+    select(-in_citations_no_self) |>
+    summarise(
+        pearson_self = cor(size, self_citations, method = "pearson"),
+        pearson_in = cor(size, in_citations, method = "pearson"),
+    )
+```
+
+Both values are above $0.99$, so absolute counts mostly reflect size. This calls for a normalization, which is the topic of the next research question.
+
+### 2. Normalization
+
+> **Research Question:** *Normalize the flows by comparing observed and expected flows.*
+
+As suggested in the assignment, we normalize by comparing the observed flows with the expected flows. First, we define the expected flow from node $i$ to node $j$ as the ratio
+
+$$
+\frac{out_i \cdot in_j}{n}
+$$
+
+where $out_i$ is the outflow of node $i$, $in_j$ is the inflow of node $j$, and $n$ is the total flow. This is the flow we would observe if the citations of $i$ were distributed across the disciplines proportionally to how much each of them is cited overall, that is, if the choice of the cited discipline were independent of the citing one. In our context, the outflow is the weighted out-degree, the inflow is the weighted in-degree (both including self-loops), and $n$ is the sum of all edge weights, namely the total number of citations.
+
+```{r}
+out_flow <- citations |>
+    activate(nodes) |>
+    mutate(out = centrality_degree(
+        weights = weight, mode = "out", loops = TRUE)) |>
+    pull(out)
+
+in_flow <- citations |>
+    activate(nodes) |>
+    mutate(inn = centrality_degree(
+        weights = weight, mode = "in", loops = TRUE)) |>
+    pull(inn)
+
+n <- citations |>
+    activate(edges) |>
+    pull(weight) |>
+    sum()
+```
+
+`out_flow` and `in_flow` are vectors with one value per node, so we can compute the expected flow matrix as the outer product of the two vectors, divided by $n$. As before, we assign the discipline names to rows and columns.
+
+```{r}
+expected_flows <- outer(out_flow, in_flow) / n
+rownames(expected_flows) <- colnames(expected_flows) <- disciplines
+```
+
+Now we can proceed with the normalization. There are different ways of comparing the flow matrix (`flows`, here $F$) with the expected flow matrix (`expected_flows`, here $E$). We compute the two suggested ones, element-wise on $F$ and $E$:
+
+- *X-test*, defined as $$\frac{F - E}{\sqrt{E}}$$
+    ```{r}
+    x_test <- (flows - expected_flows) / sqrt(expected_flows)
+    ```
+- *G-test*, defined as $$F \cdot \log \frac{F}{E}$$
+    ```{r}
+    g_test <- flows * log(flows / expected_flows)
+    g_test[flows == 0] <- 0  # flows[i,j] == 0 -> 0 * log(0) = 0
+    ```
+
+The normalized values no longer represent citation counts, but deviations from the flow expected under independence. Positive values indicate that discipline $i$ cites discipline $j$ more than expected, while negative values indicate fewer citations than expected. On the diagonal, a large positive value signals a more autarkic discipline, and a negative one a discipline that is more open to the outside. Since we now have the normalized flows, we can build the two corresponding networks, using the same procedure as above:
+
+```{r}
+build_graph <- function(m) {
+    graph_from_adjacency_matrix(
+        m, mode = "directed", weighted = TRUE, diag = TRUE) |>
+        as_tbl_graph() |>
+        activate(nodes) |>
+        mutate(size = sizes) |>
+        rename(discipline = name)
+}
+
+citations_norm_x <- build_graph(x_test)
+citations_norm_g <- build_graph(g_test)
+```
+
+### 3. Visualization of the normalized network
+
+> **Research Question: Visualize the normalized flow network using one of the tests.**
+
+Here we visualize the normalized network. The kind of visualization is the same as at the end of the introduction, but now it is drawn with normalized data, with the X-test and the G-test side by side to allow a comparison. The plot is interactive: through radio buttons we can choose among three views, showing only the positive flows (blue, above expected), only the negative flows (red, below expected), or both. As before, only the strongest $10\%$ of flows are shown, so as not to overload the picture.
+
+```{r, echo=FALSE, results='asis', dev='svglite', fig.ext='svg', out.width="100%"}
+to_img <- function(sign_filter, visible) {
+    f <- tempfile(fileext = ".png")
+    ggsave(f, combined_plot(sign_filter), width = 14, height = 8, dpi = 200)
+    sprintf('<img id="plot-%s" src="%s" style="width:100%%;display:%s">',
+            sign_filter, base64enc::dataURI(file = f, mime = "image/png"),
+            if (visible) "block" else "none")
+}
+
+cat(
+'<div style="text-align:center; margin-bottom:10px;">
+<label><input type="radio" name="sign" value="both" checked onchange="showPlot(this.value)"> Both</label>&nbsp;&nbsp;
+<label><input type="radio" name="sign" value="positive" onchange="showPlot(this.value)"> Positive only</label>&nbsp;&nbsp;
+<label><input type="radio" name="sign" value="negative" onchange="showPlot(this.value)"> Negative only</label>
+</div>',
+to_img("both", TRUE),
+to_img("positive", FALSE),
+to_img("negative", FALSE),
+'<script>
+function showPlot(v) {
+  ["both","positive","negative"].forEach(function(k) {
+    document.getElementById("plot-" + k).style.display = (k === v) ? "block" : "none";
+  });
+}
+</script>'
+)
+```
+
+```{r, echo=FALSE, results='asis'}
+code <- paste(readLines("plot_2.R"), collapse = "\n")
+
+cat(
+'<details class="r-code-card">
+    <summary>
+        <span class="card-info">
+            <span class="card-title">Normalized Citation Network Circular Plot Code</span>
+            <span class="card-subtitle">R source code - plot_2.R</span>
+        </span>
+        <span class="card-action">
+            Click to inspect
+            <span class="card-chevron"></span>
+        </span>
+    </summary>
+  <div class="card-body">
+````r\n', code, '\n````
+</details>\n',
+  sep = ""
+)
+```
+
+The two normalizations produce broadly similar results, although some differences emerge. Interestingly, both identify pairs of closely related disciplines that cite each other more frequently than expected, such as computer science and electrical engineering and telecommunications; economics and business and management and planning; and biological sciences and environmental sciences and technology. The G-test, however, identifies additional pairs of disciplines compared with the X-test, revealing some differences in the relationships highlighted by the two approaches. In the negative view, flows below expectation are considerably more numerous and densely distributed. This is consistent with the tendency of disciplines to cite primarily within their own fields or closely related areas, meaning that citation flows towards more distant disciplines often fall below the levels expected given their size.
+
+### 4. Interdisciplinarity
+
+> **Research Question: Discover the most interdisciplinary disciplines using Rao quadratic entropy.**
+
+According to the network heterogeneity thesis, the heterogeneity of a node is defined in terms of the dissimilarity of its neighbors. In particular, it considers the *variety* of categories, the *balance* of the distribution among them, and their *disparity*. Rao quadratic entropy, given a distance measure, considers elements in pairs. To compute heterogeneity, it combines the two main components: the probability distribution $p$ over the categories and the distance $d$ (dissimilarity) between the elements.
+
+$$
+R(p) = \sum_{i,j} p_i \ p_j \ d_{i,j}
+$$
+
+Applying Rao quadratic entropy in this case allows us to determine interdisciplinarity. In particular, a discipline is interdisciplinary if it cites (or is cited by) diverse disciplines that are far from each other, not just many close ones. Conversely, a high share of self-citations lowers heterogeneity: the discipline is autarkic.
+
+We carry out this analysis in three steps. First, we need a probability distribution. Starting from the absolute flows, we count both incoming and outgoing citations, so as to account for the relationship of a discipline with the others in both directions, and then we normalize.
+
+```{r}
+S <- flows + t(flows)
+P <- S / rowSums(S)
+```
+
+Second, we compute the distances between pairs of disciplines. For this purpose we first need a similarity, and we use one of the simplest: the cosine similarity. The similarity of disciplines $i$ and $j$ is the cosine of the angle between their probability vectors.
+
+$$
+\sigma_{i, j} = \cos (A_i, A_j) = \frac{A_i \cdot A_j}{\|A_i\| \ \|A_j\|}
+$$
+
+The dissimilarity, which will be our distance, is one minus the similarity.
+
+$$
+d_{i,j} = 1 - \sigma_{i, j}
+$$
+
+We compute everything at once, setting the distance of each discipline from itself to 0.
+
+```{r}
+norm_rows <- sqrt(rowSums(P^2))
+cos_sim <- (P %*% t(P)) / outer(norm_rows, norm_rows)
+D <- 1 - cos_sim
+diag(D) <- 0
+```
+
+Finally, given the probabilities and the distances between pairs of disciplines, we obtain the Rao quadratic entropy of each discipline.
+
+```{r}
+Q <- rowSums((P %*% D) * P)
+```
+
+Based on it, we can create a ranking of the disciplines by interdisciplinarity.
+
+```{r}
+interdisciplinarity_ranking <- tibble(discipline = disciplines, Q = Q) |>
+    arrange(desc(Q)) |>
+    mutate(rank = row_number())
+```
+
+Top 10 most interdisciplinary:
+
+```{r, echo=FALSE}
+interdisciplinarity_ranking |>
+    head(10)
+```
+
+Bottom 10 (least interdisciplinary):
+
+```{r, echo=FALSE}
+interdisciplinarity_ranking |>
+    arrange(desc(rank)) |>
+    head(10)
+```
+
+At the top we find general and engineering disciplines, together with statistics and the social sciences. These are fields whose methods and topics are used across many areas of science. At the bottom we find specialized disciplines such as mathematics, astronomy and physics, whose citations are mostly concentrated among closely related fields. A striking example is medicine: *basic* medical sciences are near the top, while *clinical* medicine, which is highly specialized, comes last.
+
+## Conclusions and Limitations
+
+In this challenge we studied the citation flows among scientific disciplines, modeled as a weighted directed graph. We first showed that absolute citation counts, both self-citations and received citations, are almost entirely determined by the size of the disciplines (Pearson correlation above $0.99$). To remove this effect, we normalized the flows by comparing observed and expected flows, using the X-test and the G-test, and we visualized the resulting networks, where the strongest positive deviations reveal pairs of related disciplines. Finally, we ranked the disciplines by interdisciplinarity using the Rao quadratic entropy, computed from the citation profiles (incoming and outgoing) and a cosine-based distance. The ranking places general, engineering, statistical and social disciplines at the top, and highly specialized ones, such as mathematics, astronomy, physics and clinical medicine, at the bottom.
+
+The analysis has some limitations. The disciplines are very broad categories (for example, computer science as a whole), so the interdisciplinarity we measure hides what happens at the level of subfields and individual papers, and the flows within a discipline (self-citations) are shaped by its internal structure, which we do not capture. Moreover, we adopted the X-test and the G-test as suggested in the assignment, without discussing whether they are the most suitable normalizations or comparing them with other approaches, and the same holds for the distance used in the Rao quadratic entropy: the cosine similarity of citation profiles is only one of many possible choices, and different measures could change the ranking. Finally, we merged incoming and outgoing citations into a single distribution to obtain one ranking, which does not distinguish between citing and being cited.
+
+<!-- Footer -->
+<hr/>
+<p style="text-align: center;">Created by <a href="https://github.com/xomarpvt/">Omar Paviotti</a></p>
+<p style="text-align: center;"><span style="color: #808080;"><em>omar.paviotti@spes.uniud.it</em></span></p>
